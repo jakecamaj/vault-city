@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS = {
   labels: 'smart',
   districtLabels: true,
   sky: true,
+  background: 'night',
   respectReducedMotion: true,
   excludeFolders: '',
   openInNewTab: false,
@@ -236,6 +237,17 @@ function computeCityLayout(graph, s) {
   return { buildings, districts, radius, maxH, mainId: mainId && nodes.has(mainId) ? mainId : null, now };
 }
 
+/** Convex hull of 2D points (monotone chain), counter-clockwise. */
+function convexHull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
 /* ------------------------------------------------------------------ point cloud */
 
 /**
@@ -288,12 +300,15 @@ function buildCityCloud(L, s) {
 
   /* --- building parts --- */
   const FH = 12; // floor height
+  const LOBBY = 18; // the taller ground floor of towers
   const facesOf = (x0, x1, z0, z1) => [[x0, z0, x1, z0, 0, -1], [x1, z0, x1, z1, 1, 0], [x1, z1, x0, z1, 0, 1], [x0, z1, x0, z0, -1, 0]];
-  const windowsBox = (x0, x1, z0, z1, yb, yt, rr, litP) => {
+  let masses = null; // solid shapes of the current building, for the sunset silhouettes
+  const windowsBox = (x0, x1, z0, z1, yb, yt, rr, litP, lobby) => {
     const faces = facesOf(x0, x1, z0, z1);
     const skip = Dt < 0.6 ? 2 : 1;
+    const y0 = yb - (lobby ? LOBBY + 6 : 8);
     let fl = 0;
-    for (let y = yb - 8; y > yt + 5; y -= FH, fl++) {
+    for (let y = y0; y > yt + 5; y -= FH, fl++) {
       if (fl % skip) continue;
       for (const [ax, az, bx, bz, nx, nz] of faces) {
         const len = Math.hypot(bx - ax, bz - az);
@@ -305,17 +320,56 @@ function buildCityCloud(L, s) {
         }
       }
     }
+    // mullions: thin frames between every second window column
+    if (Dt >= 0.6) {
+      for (const [ax, az, bx, bz, nx, nz] of faces) {
+        const len = Math.hypot(bx - ax, bz - az), cols = Math.max(1, Math.floor((len - 6) / 8.5));
+        for (let c = 2; c < cols; c += 2) {
+          const t = c / cols, px = ax + (bx - ax) * t + nx * 0.4, pz = az + (bz - az) * t + nz * 0.4;
+          line(px, y0 + 5, pz, px, yt + 3, pz, 4.5, 0.075);
+        }
+      }
+    }
   };
   const boxShell = (x0, x1, z0, z1, yb, yt, bv) => {
     for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) line(x, yb, z, x, yt, z, 2.2, bv);
     rect(x0, z0, x1, z1, yt, 2, bv + 0.12);
+    rect(x0 - 1.6, z0 - 1.6, x1 + 1.6, z1 + 1.6, yt + 2.5, 2.4, 0.28); // cornice
     rect(x0, z0, x1, z1, yb, 3, 0.28);
     for (let y = yb - FH * 3; y > yt + 6; y -= FH * 3) rect(x0, z0, x1, z1, y, 3.6, 0.13);
-    // faint glass on each face
     for (const [ax, az, bx, bz] of facesOf(x0, x1, z0, z1)) {
       const len = Math.hypot(bx - ax, bz - az);
       sprinkle(len * (yb - yt) * 0.0016, () => { const t = rnd(); add(ax + (bx - ax) * t, lerp(yb, yt, rnd()), az + (bz - az) * t, 0.05); });
     }
+    if (masses) masses.push(['box', x0, x1, z0, z1, yb, yt]);
+  };
+  /** The ground floor of a tower: a lit glass lobby, a ledge, a door with a canopy on the front face. */
+  const lobby = (x0, x1, z0, z1, front) => {
+    rect(x0, z0, x1, z1, -LOBBY, 2.2, 0.3);
+    rect(x0 - 1, z0 - 1, x1 + 1, z1 + 1, -LOBBY - 1.5, 2.6, 0.18);
+    const [ax, az, bx, bz, nx, nz] = facesOf(x0, x1, z0, z1)[front];
+    const len = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / len, tz = (bz - az) / len;
+    warm = 1;
+    sprinkle(len * 0.55, () => { const t = rnd(); add(ax + (bx - ax) * t + nx * 0.5, -2 - rnd() * (LOBBY - 4), az + (bz - az) * t + nz * 0.5, 0.16); });
+    const mx = (ax + bx) / 2 + nx * 0.7, mz = (az + bz) / 2 + nz * 0.7;
+    for (let y = -1; y > -11; y -= 2) { add(mx + tx * -2, y, mz + tz * -2, 0.5); add(mx + tx * 2, y, mz + tz * 2, 0.5); }
+    warm = 0;
+    for (const k of [-4.5, 4.5]) line(mx + tx * k, 0, mz + tz * k, mx + tx * k, -12, mz + tz * k, 1.5, 0.45);
+    line(mx - tx * 4.5, -12, mz - tz * 4.5, mx + tx * 4.5, -12, mz + tz * 4.5, 1.5, 0.45);
+    const c0 = [mx - tx * 10, mz - tz * 10], c1 = [mx + tx * 10, mz + tz * 10]; // canopy
+    line(c0[0], -14, c0[1], c1[0], -14, c1[1], 1.5, 0.4);
+    line(c0[0] + nx * 8, -14, c0[1] + nz * 8, c1[0] + nx * 8, -14, c1[1] + nz * 8, 1.5, 0.4);
+    line(c0[0], -14, c0[1], c0[0] + nx * 8, -14, c0[1] + nz * 8, 1.5, 0.4);
+    line(c1[0], -14, c1[1], c1[0] + nx * 8, -14, c1[1] + nz * 8, 1.5, 0.4);
+  };
+  const tree = (x, z, sc, y0) => {
+    y0 = y0 || 0;
+    const th = 7 * sc, cr = (6 + rnd() * 3) * sc;
+    line(x, y0, z, x, y0 - th, z, 1.6, 0.22);
+    sprinkle(22 * sc, () => {
+      const u = rnd() * 2 - 1, a = rnd() * TAU, r = Math.sqrt(1 - u * u), q = Math.cbrt(rnd());
+      add(x + Math.cos(a) * r * cr * q, y0 - th - cr + u * cr * 0.85 * q, z + Math.sin(a) * r * cr * q, 0.2);
+    });
   };
   const roofUnits = (x0, x1, z0, z1, yt, rr) => {
     const k = 1 + Math.floor(rr() * 3);
@@ -324,6 +378,7 @@ function buildCityCloud(L, s) {
       const ux = lerp(x0 + 3, x1 - 3 - sw, rr()), uz = lerp(z0 + 3, z1 - 3 - sd, rr());
       for (const [x, z] of [[ux, uz], [ux + sw, uz], [ux + sw, uz + sd], [ux, uz + sd]]) line(x, yt, z, x, yt - sh, z, 2, 0.3);
       rect(ux, uz, ux + sw, uz + sd, yt - sh, 2, 0.34);
+      for (let g = 2; g < sw - 1; g += 2.5) line(ux + g, yt - sh, uz + 1, ux + g, yt - sh, uz + sd - 1, 2, 0.12); // vent grille
     }
     if (rr() < 0.35) { // water tank on legs
       const tx = lerp(x0 + 8, x1 - 8, rr()), tz = lerp(z0 + 8, z1 - 8, rr());
@@ -332,25 +387,54 @@ function buildCityCloud(L, s) {
       for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU; line(tx + Math.cos(a) * 5.5, yt - 15, tz + Math.sin(a) * 5.5, tx, yt - 20, tz, 2, 0.3); }
     }
   };
+  const roofGarden = (x0, x1, z0, z1, yt, rr) => {
+    rect(x0 + 3, z0 + 3, x1 - 3, z1 - 3, yt - 1.5, 2.5, 0.16); // planter edge
+    const k = 2 + Math.floor(rr() * 3);
+    for (let i = 0; i < k; i++) tree(lerp(x0 + 8, x1 - 8, rr()), lerp(z0 + 8, z1 - 8, rr()), 0.55 + rr() * 0.25, yt);
+  };
+  const solar = (x0, x1, z0, z1, yt, rr) => {
+    const rows = Math.max(2, Math.floor((z1 - z0 - 8) / 7));
+    for (let r = 0; r < rows; r++) {
+      const z = z0 + 5 + r * 7;
+      line(x0 + 5, yt - 1, z, x1 - 5, yt - 4, z + 0.5, 2, 0.26); // tilted panel: high edge
+      line(x0 + 5, yt - 0.5, z + 4, x1 - 5, yt - 1, z + 4, 2, 0.18);
+      for (let x = x0 + 5; x < x1 - 5; x += 5) line(x, yt - 1, z, x, yt - 0.5, z + 4, 1.5, 0.12);
+    }
+    if (rr() < 0.5) roofUnits(x0, x1, z0, z1, yt, rr);
+  };
   const antenna = (x, yt, z, len) => {
     line(x, yt, z, x, yt - len, z, 1.6, 0.55);
     for (let y = yt - len * 0.3; y > yt - len * 0.85; y -= len * 0.18) line(x - 3, y, z, x + 3, y, z, 1.5, 0.3);
+    for (const [dx, dz] of [[-5, 0], [5, 0], [0, -5], [0, 5]]) line(x, yt - len * 0.55, z, x + dx, yt, z + dz, 2.5, 0.14); // guy wires
   };
-  const blockTower = (x, z, w, d, yb, yt, rr, litP, bv) => {
+  const balconies = (x0, x1, z0, z1, yt, face) => {
+    const [ax, az, bx, bz, nx, nz] = facesOf(x0, x1, z0, z1)[face];
+    for (let y = -LOBBY - 16; y > yt + 14; y -= FH * 2) {
+      line(ax + nx * 4, y, az + nz * 4, bx + nx * 4, y, bz + nz * 4, 2, 0.24);       // slab
+      line(ax + nx * 4, y - 4, az + nz * 4, bx + nx * 4, y - 4, bz + nz * 4, 2.6, 0.12); // railing
+      line(ax, y, az, ax + nx * 4, y, az + nz * 4, 1.5, 0.2);
+      line(bx, y, bz, bx + nx * 4, y, bz + nz * 4, 1.5, 0.2);
+    }
+  };
+  const blockTower = (x, z, w, d, yb, yt, rr, litP, bv, front) => {
     const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2;
+    const ground = yb === 0 && yt < -60;
     boxShell(x0, x1, z0, z1, yb, yt, bv);
-    windowsBox(x0, x1, z0, z1, yb, yt, rr, litP);
+    windowsBox(x0, x1, z0, z1, yb, yt, rr, litP, ground);
+    if (ground) lobby(x0, x1, z0, z1, front);
     return [x0, x1, z0, z1];
   };
-  const cylTower = (x, z, r, yb, yt, rr, litP) => {
+  const cylTower = (x, z, r, yb, yt, rr, litP, front) => {
     for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; line(x + Math.cos(a) * r, yb, z + Math.sin(a) * r, x + Math.cos(a) * r, yt, z + Math.sin(a) * r, 2.4, 0.4); }
-    ring(x, yt, z, r, 1.6, 0.62); ring(x, yb, z, r, 2.6, 0.28);
-    for (let y = yb - FH * 3; y > yt + 6; y -= FH * 3) ring(x, y, z, r, 3.2, 0.14);
+    ring(x, yt, z, r, 1.6, 0.62); ring(x, yt + 2.5, z, r + 1.6, 2.2, 0.26); ring(x, yb, z, r, 2.6, 0.28);
+    for (let y = yb - FH * 3; y > yt + 6; y -= FH * 3) ring(x, y, z, r + 0.8, 3.2, 0.15);
+    ring(x, -LOBBY, z, r + 1, 2.4, 0.26);
+    warm = 1; sprinkle(TAU * r * 0.5, () => { const a = rnd() * TAU; add(x + Math.cos(a) * (r + 0.4), -2 - rnd() * (LOBBY - 4), z + Math.sin(a) * (r + 0.4), 0.15); }); warm = 0;
     sprinkle(TAU * r * (yb - yt) * 0.0016, () => { const a = rnd() * TAU; add(x + Math.cos(a) * r, lerp(yb, yt, rnd()), z + Math.sin(a) * r, 0.05); });
     const cols = Math.max(6, Math.floor((TAU * r) / 8.5));
     const skip = Dt < 0.6 ? 2 : 1;
     let fl = 0;
-    for (let y = yb - 8; y > yt + 5; y -= FH, fl++) {
+    for (let y = yb - LOBBY - 6; y > yt + 5; y -= FH, fl++) {
       if (fl % skip) continue;
       for (let c = 0; c < cols; c++) {
         const a = ((c + 0.5 * (fl % 2)) / cols) * TAU, px = x + Math.cos(a) * (r + 0.6), pz = z + Math.sin(a) * (r + 0.6);
@@ -358,30 +442,63 @@ function buildCityCloud(L, s) {
         else add(px, y, pz, 0.085);
       }
     }
-    // helipad on the roof
+    // helipad on the roof, with lights round its edge
     ring(x, yt, z, r * 0.62, 1.8, 0.4);
     const hs = r * 0.28;
     line(x - hs, yt, z - hs, x - hs, yt, z + hs, 1.5, 0.45); line(x + hs, yt, z - hs, x + hs, yt, z + hs, 1.5, 0.45); line(x - hs, yt, z, x + hs, yt, z, 1.5, 0.45);
+    warm = 1; for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; add(x + Math.cos(a) * r * 0.75, yt - 0.5, z + Math.sin(a) * r * 0.75, 0.6); } warm = 0;
+    // a short canopy over the door
+    const [, , , , nx, nz] = facesOf(0, 1, 0, 1)[front];
+    const ex = x + nx * r, ez = z + nz * r, tx = -nz, tz = nx;
+    line(ex - tx * 8, -14, ez - tz * 8, ex + tx * 8, -14, ez + tz * 8, 1.5, 0.4);
+    line(ex - tx * 8 + nx * 7, -14, ez - tz * 8 + nz * 7, ex + tx * 8 + nx * 7, -14, ez + tz * 8 + nz * 7, 1.5, 0.4);
+    if (masses) masses.push(['cyl', x, z, r, yb, yt]);
   };
-  const house = (B, rr, litP) => {
+  const house = (B, rr, litP, front) => {
     const { x, z, w, d, h } = B;
     const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2, eave = -h * 0.62;
     boxShell(x0, x1, z0, z1, 0, eave, 0.42);
-    windowsBox(x0, x1, z0, z1, 0, eave, rr, litP);
+    windowsBox(x0, x1, z0, z1, 0, eave, rr, litP, false);
     const alongX = w >= d;
-    const r0 = alongX ? [x0, -h, z] : [x, -h, z0], r1 = alongX ? [x1, -h, z] : [x, -h, z1];
+    const r0 = alongX ? [x0 - 2, -h, z] : [x, -h, z0 - 2], r1 = alongX ? [x1 + 2, -h, z] : [x, -h, z1 + 2];
     line(r0[0], r0[1], r0[2], r1[0], r1[1], r1[2], 1.8, 0.6);
-    const ends = alongX ? [[x0, z0, x0, z1, r0], [x1, z0, x1, z1, r1]] : [[x0, z0, x1, z0, r0], [x0, z1, x1, z1, r1]];
+    const ends = alongX ? [[x0 - 2, z0 - 2, x0 - 2, z1 + 2, r0], [x1 + 2, z0 - 2, x1 + 2, z1 + 2, r1]] : [[x0 - 2, z0 - 2, x1 + 2, z0 - 2, r0], [x0 - 2, z1 + 2, x1 + 2, z1 + 2, r1]];
     for (const [ax, az, bx, bz, R] of ends) { line(ax, eave, az, R[0], R[1], R[2], 1.8, 0.48); line(bx, eave, bz, R[0], R[1], R[2], 1.8, 0.48); }
-    // roof tiles: lines down both slopes
+    if (alongX) { line(x0 - 2, eave, z0 - 2, x1 + 2, eave, z0 - 2, 2, 0.3); line(x0 - 2, eave, z1 + 2, x1 + 2, eave, z1 + 2, 2, 0.3); }
+    else { line(x0 - 2, eave, z0 - 2, x0 - 2, eave, z1 + 2, 2, 0.3); line(x1 + 2, eave, z0 - 2, x1 + 2, eave, z1 + 2, 2, 0.3); }
     const L = alongX ? w : d;
-    for (let u = 5; u < L - 2; u += 6) {
+    for (let u = 4; u < L; u += 5) { // roof tiles
       const px = alongX ? x0 + u : x, pz = alongX ? z : z0 + u;
-      if (alongX) { line(px, -h, pz, px, eave, z0, 2.4, 0.13); line(px, -h, pz, px, eave, z1, 2.4, 0.13); }
-      else { line(px, -h, pz, x0, eave, pz, 2.4, 0.13); line(px, -h, pz, x1, eave, pz, 2.4, 0.13); }
+      if (alongX) { line(px, -h, pz, px, eave, z0 - 2, 2.4, 0.13); line(px, -h, pz, px, eave, z1 + 2, 2.4, 0.13); }
+      else { line(px, -h, pz, x0 - 2, eave, pz, 2.4, 0.13); line(px, -h, pz, x1 + 2, eave, pz, 2.4, 0.13); }
     }
-    if (rr() < 0.6) { const cx = lerp(x0 + 5, x1 - 5, rr()), cz = lerp(z0 + 5, z1 - 5, rr()); line(cx, eave - (h * 0.38) * 0.5, cz, cx, -h - 6, cz, 1.6, 0.35); } // chimney
-    if (litP > 0.2) { warm = 1; line(x - 2, 0, z1 + 0.6, x - 2, -8, z1 + 0.6, 1.5, 0.5); line(x + 2, 0, z1 + 0.6, x + 2, -8, z1 + 0.6, 1.5, 0.5); warm = 0; } // lit door
+    if (rr() < 0.7) { // chimney
+      const cx = lerp(x0 + 6, x1 - 6, rr()), cz = lerp(z0 + 6, z1 - 6, rr()), ct = -h - 5;
+      for (const [dx, dz] of [[-2.5, -2.5], [2.5, -2.5], [2.5, 2.5], [-2.5, 2.5]]) line(cx + dx, eave - (h + eave) * 0.1 - (-h - eave) * 0.5, cz + dz, cx + dx, ct, cz + dz, 1.8, 0.3);
+      rect(cx - 2.5, cz - 2.5, cx + 2.5, cz + 2.5, ct, 1.5, 0.35);
+    }
+    // front door, a porch light, a path to the street and a picket fence round the lot
+    const [ax, az, bx, bz, nx, nz] = facesOf(x0, x1, z0, z1)[front];
+    const mx = (ax + bx) / 2 + nx * 0.6, mz = (az + bz) / 2 + nz * 0.6, tx = -nz, tz = nx;
+    line(mx - tx * 3, 0, mz - tz * 3, mx - tx * 3, -9, mz - tz * 3, 1.5, 0.4); line(mx + tx * 3, 0, mz + tz * 3, mx + tx * 3, -9, mz + tz * 3, 1.5, 0.4);
+    line(mx - tx * 3, -9, mz - tz * 3, mx + tx * 3, -9, mz + tz * 3, 1.5, 0.4);
+    if (litP > 0.2) { warm = 1; add(mx + tx * 4.5, -10, mz + tz * 4.5, 0.9); add(mx, -4, mz, 0.4); add(mx, -6, mz, 0.4); warm = 0; }
+    const f = LOT / 2 - 5, fx0 = x - f, fx1 = x + f, fz0 = z - f, fz1 = z + f;
+    const pathEnd = [x + nx * f, z + nz * f];
+    for (let t = 2; t < Math.hypot(pathEnd[0] - mx, pathEnd[1] - mz); t += 4) { add(mx + nx * t - tx * 2.5, 0, mz + nz * t - tz * 2.5, 0.15); add(mx + nx * t + tx * 2.5, 0, mz + nz * t + tz * 2.5, 0.15); }
+    const fence = (ax2, az2, bx2, bz2) => {
+      line(ax2, -3.5, az2, bx2, -3.5, bz2, 2.2, 0.12);
+      const len = Math.hypot(bx2 - ax2, bz2 - az2);
+      for (let t = 0; t <= len; t += 5 / Dt) { const u = t / (len || 1); line(lerp(ax2, bx2, u), 0, lerp(az2, bz2, u), lerp(ax2, bx2, u), -4.5, lerp(az2, bz2, u), 1.5, 0.1); }
+    };
+    const sides = [[fx0, fz0, fx1, fz0], [fx1, fz0, fx1, fz1], [fx1, fz1, fx0, fz1], [fx0, fz1, fx0, fz0]];
+    sides.forEach((sd, i) => {
+      if (i !== front) return fence(...sd);
+      const [sx0, sz0, sx1, sz1] = sd, cx = (sx0 + sx1) / 2, cz = (sz0 + sz1) / 2, ux = Math.sign(sx1 - sx0), uz = Math.sign(sz1 - sz0);
+      fence(sx0, sz0, cx - ux * 5, cz - uz * 5); fence(cx + ux * 5, cz + uz * 5, sx1, sz1); // a gate gap
+    });
+    if (rr() < 0.6) tree(lerp(fx0 + 6, fx1 - 6, rr() < 0.5 ? 0.1 : 0.9), lerp(fz0 + 6, fz1 - 6, rr() < 0.5 ? 0.1 : 0.9), 0.8);
+    if (masses) masses.push(['box', x0, x1, z0, z1, 0, eave], ['gable', x0 - 2, x1 + 2, z0 - 2, z1 + 2, eave, -h, alongX ? 1 : 0]);
   };
   const crane = (B, rr) => {
     warm = 1;
@@ -405,108 +522,186 @@ function buildCityCloud(L, s) {
     line(mx, top - 22, mz, mx + ux * jl * 0.7, top, mz + uz * jl * 0.7, 2.2, 0.22); // tie bars
     line(mx, top - 22, mz, mx - ux * cl, top, mz - uz * cl, 2.2, 0.22);
     for (let i = 0; i < 4; i++) { const ex = mx - ux * (cl - 4 - i * 3), ez = mz - uz * (cl - 4 - i * 3); line(ex, top + 2, ez, ex, top + 12, ez, 1.8, 0.35); } // counterweight
+    rect(mx - 4, mz - 4, mx + 4, mz + 4, top + 12, 1.5, 0.35); // cab
     const hx = mx + ux * jl * 0.62, hz = mz + uz * jl * 0.62, hy = -B.h * 0.45;
     line(hx, top + 1, hz, hx, hy, hz, 2.4, 0.22); // hook cable
     rect(hx - 3, hz - 3, hx + 3, hz + 3, hy, 1.5, 0.5);
+    // the unfinished top floors: bare floor slabs and columns above the roof
+    for (let y = -B.h; y > -B.h - 24; y -= FH) rect(B.x - B.w / 2, B.z - B.d / 2, B.x + B.w / 2, B.z + B.d / 2, y, 2.6, 0.2);
+    for (const [x, z] of [[B.x - B.w / 2, B.z - B.d / 2], [B.x + B.w / 2, B.z - B.d / 2], [B.x + B.w / 2, B.z + B.d / 2], [B.x - B.w / 2, B.z + B.d / 2], [B.x, B.z - B.d / 2], [B.x, B.z + B.d / 2]]) line(x, -B.h, z, x, -B.h - 24, z, 2.2, 0.22);
     warm = 0;
   };
   const building = (B, i) => {
     curB = i;
+    masses = B.masses = [];
     const rr = mulberry(B.seed);
     const litP = B.isMain ? 0.82 : B.lit > 0 ? 0.22 + 0.66 * B.lit : 0.035;
+    const front = B.isMain ? 2 : B.seed % 4;
     const { x, z, w, d, h } = B;
-    if (B.style === 'house') house(B, rr, litP);
+    if (B.style === 'house') house(B, rr, litP, front);
     else if (B.style === 'box') {
-      const [x0, x1, z0, z1] = blockTower(x, z, w, d, 0, -h, rr, litP, 0.5);
-      roofUnits(x0, x1, z0, z1, -h, rr);
+      const [x0, x1, z0, z1] = blockTower(x, z, w, d, 0, -h, rr, litP, 0.5, front);
+      if (h > 90 && rr() < 0.35) balconies(x0, x1, z0, z1, -h, (front + 2) % 4);
+      const roof = rr();
+      if (h < 170 && roof < 0.3) roofGarden(x0, x1, z0, z1, -h, rr);
+      else if (h < 170 && roof < 0.55) solar(x0, x1, z0, z1, -h, rr);
+      else roofUnits(x0, x1, z0, z1, -h, rr);
       if (h > 150 && rr() < 0.5) antenna(lerp(x0 + 6, x1 - 6, rr()), -h, lerp(z0 + 6, z1 - 6, rr()), 25 + h * 0.08);
+      if (h > 220 && rr() < 0.55) { warm = 1; rect(x0, z0, x1, z1, -h + 1.5, 1.6, 0.42); warm = 0; } // LED crown
     } else if (B.style === 'setback') {
       const tiers = h > 300 ? 3 : 2, fr = tiers === 3 ? [0.55, 0.28, 0.17] : [0.66, 0.34];
       let yb = 0, k = 1, last;
       for (let t = 0; t < tiers; t++) {
         const yt = yb - h * fr[t];
-        last = blockTower(x, z, w * k, d * k, yb, yt, rr, litP, 0.5);
+        const prev = last;
+        last = blockTower(x, z, w * k, d * k, yb, yt, rr, litP, 0.5, front);
+        if (prev) { // a terrace with a railing on each setback
+          rect(prev[0] + 1.5, prev[2] + 1.5, prev[1] - 1.5, prev[3] - 1.5, yb - 4, 2.4, 0.14);
+          if (rr() < 0.5) tree(lerp(prev[0] + 3, last[0] - 1, 0.5), lerp(prev[2], prev[3], rr()), 0.5, yb);
+        }
         yb = yt; k *= 0.74;
       }
       roofUnits(last[0], last[1], last[2], last[3], -h, rr);
       if (h > 260) antenna(x, -h, z, 30 + h * 0.1);
+      if (rr() < 0.5) { warm = 1; rect(last[0], last[2], last[1], last[3], -h + 1.5, 1.6, 0.42); warm = 0; }
     } else if (B.style === 'cyl') {
-      cylTower(x, z, Math.min(w, d) / 2, 0, -h, rr, litP);
+      cylTower(x, z, Math.min(w, d) / 2, 0, -h, rr, litP, front);
     } else if (B.style === 'spire') {
       const body = h * 0.8;
-      const [x0, x1, z0, z1] = blockTower(x, z, w, d, 0, -body, rr, litP, 0.5);
+      const [x0, x1, z0, z1] = blockTower(x, z, w, d, 0, -body, rr, litP, 0.5, front);
       const ap = [x, -h, z];
       for (const [cx, cz] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) line(cx, -body, cz, ap[0], ap[1], ap[2], 1.8, 0.5);
-      for (let f = 0.25; f < 1; f += 0.25) { const k = 1 - f; rect(x - (w / 2) * k, z - (d / 2) * k, x + (w / 2) * k, z + (d / 2) * k, lerp(-body, -h, f), 2.4, 0.2); }
+      for (const [cx, cz] of [[x, z0], [x1, z], [x, z1], [x0, z]]) line(cx, -body, cz, ap[0], ap[1], ap[2], 2.4, 0.22); // ribs
+      for (let f = 0.2; f < 1; f += 0.2) { const k = 1 - f; rect(x - (w / 2) * k, z - (d / 2) * k, x + (w / 2) * k, z + (d / 2) * k, lerp(-body, -h, f), 2.4, 0.2); }
       line(x, -h, z, x, -h - h * 0.14, z, 1.5, 0.6);
+      if (masses) masses.push(['pyr', x0, x1, z0, z1, -body, -h]);
     } else if (B.style === 'main') {
       const fr = [0.38, 0.26, 0.18, 0.18], wk = [1, 0.8, 0.62, 0.46];
       let yb = 0, last;
       for (let t = 0; t < 4; t++) {
         const yt = yb - h * fr[t];
-        last = blockTower(x, z, w * wk[t], d * wk[t], yb, yt, rr, litP, 0.62);
-        // a lit crown at every setback
-        warm = 1; rect(last[0] - 1, last[2] - 1, last[1] + 1, last[3] + 1, yt + 2, 1.6, 0.55); warm = 0;
+        last = blockTower(x, z, w * wk[t], d * wk[t], yb, yt, rr, litP, 0.62, front);
+        warm = 1; rect(last[0] - 1, last[2] - 1, last[1] + 1, last[3] + 1, yt + 2, 1.6, 0.55); warm = 0; // lit crown at every setback
+        for (const [cx, cz] of [[last[0], last[2]], [last[1], last[2]], [last[1], last[3]], [last[0], last[3]]]) line(cx, yb, cz, cx, yt, cz, 1.4, 0.3); // brighter corners
         yb = yt;
       }
       const sp = h * 0.2;
       for (const [cx, cz] of [[last[0], last[2]], [last[1], last[2]], [last[1], last[3]], [last[0], last[3]]]) line(cx, -h, cz, x, -h - sp * 0.45, z, 1.6, 0.5);
       line(x, -h - sp * 0.45, z, x, -h - sp, z, 1.2, 0.7);
       for (let y = -h - 4; y > -h - sp * 0.4; y -= 9) ring(x, y, z, 4, 1.5, 0.35);
-      // entrance canopy
-      rect(x - 22, z + d / 2, x + 22, z + d / 2 + 12, -14, 1.6, 0.4);
+      if (masses) masses.push(['pyr', last[0], last[1], last[2], last[3], -h, -h - sp * 0.45]);
+      // flagpoles by the entrance
+      for (const k of [-36, 36]) { line(x + k, 0, z + d / 2 + 22, x + k, -40, z + d / 2 + 22, 1.6, 0.35); line(x + k, -40, z + d / 2 + 22, x + k + 10, -36, z + d / 2 + 22, 1.5, 0.3); }
     }
     if (B.crane) crane(B, rr);
+    masses = null;
     curB = -1;
   };
 
   /* --- ground --- */
-  const tree = (x, z, sc) => {
-    const th = 7 * sc, cr = (6 + rnd() * 3) * sc;
-    line(x, 0, z, x, -th, z, 1.6, 0.22);
-    sprinkle(22 * sc, () => {
-      const u = rnd() * 2 - 1, a = rnd() * TAU, r = Math.sqrt(1 - u * u), q = Math.cbrt(rnd());
-      add(x + Math.cos(a) * r * cr * q, -th - cr + u * cr * 0.85 * q, z + Math.sin(a) * r * cr * q, 0.2);
+  const lamp = (x, z) => { line(x, 0, z, x, -13, z, 2.5, 0.16); line(x, -13, z, x + 2.5, -14, z, 1.5, 0.16); warm = 1; add(x + 2.5, -14, z, 0.7); add(x + 2.5, -14.5, z, 0.5); warm = 0; };
+  /** Zebra crossing from A to B: short bars across the walking line. */
+  const zebra = (ax, az, bx, bz, w) => {
+    const len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len;
+    for (let t = 2; t < len - 1; t += 4) { const px = ax + ux * t, pz = az + uz * t; line(px + uz * w / 2, 0, pz - ux * w / 2, px - uz * w / 2, 0, pz + ux * w / 2, 1.6, 0.2); }
+  };
+  const bench = (x, z, a) => {
+    const c = Math.cos(a), s2 = Math.sin(a);
+    line(x - c * 5, -2.5, z - s2 * 5, x + c * 5, -2.5, z + s2 * 5, 1.5, 0.22);
+    line(x - c * 5 - s2 * 1.5, -5, z - s2 * 5 + c * 1.5, x + c * 5 - s2 * 1.5, -5, z + s2 * 5 + c * 1.5, 1.5, 0.16);
+  };
+  const fountain = (x, z, r) => {
+    ring(x, 0, z, r, 2, 0.3); ring(x, -3, z, r, 2, 0.3); ring(x, -3, z, r * 0.45, 1.8, 0.25);
+    line(x, 0, z, x, -9, z, 1.5, 0.3);
+    sprinkle(60 * r / 12, () => { // water arcs falling into the basin
+      const a = rnd() * TAU, t = rnd(), rr2 = r * 0.85 * t;
+      add(x + Math.cos(a) * rr2, -9 - 10 * t * (1 - t) * 2.2 + 9 * t, z + Math.sin(a) * rr2, 0.22);
     });
   };
-  const lamp = (x, z) => { line(x, 0, z, x, -13, z, 2.5, 0.16); warm = 1; add(x, -14, z, 0.7); add(x, -14.5, z, 0.5); warm = 0; };
+  const parkedCar = (x, z, alongX) => {
+    const hl = 5, hw = 2.6, ax = alongX ? hl : hw, az = alongX ? hw : hl;
+    rect(x - ax, z - az, x + ax, z + az, -3, 1.4, 0.2);
+    rect(x - ax * 0.55, z - az * 0.7, x + ax * 0.55, z + az * 0.7, -5.5, 1.4, 0.18);
+  };
+  const lotKind = (p) => Math.abs(Math.round(p.x * 7 + p.z * 13)) % 5; // stable mix of park, parking and squares
   for (const D of L.districts) {
     const { x0, z0, x1, z1 } = D;
     rect(x0 - 6, z0 - 6, x1 + 6, z1 + 6, 0, 3, 0.2);      // sidewalk edge
     rect(x0 - 14, z0 - 14, x1 + 14, z1 + 14, 0, 3.4, 0.24); // curb
-    // avenue centre line, half way to the next district
-    dashed(x0 - AVENUE / 2, z0 - AVENUE / 2, x1 + AVENUE / 2, z0 - AVENUE / 2, 12, 12, 3, 0.14);
-    dashed(x0 - AVENUE / 2, z1 + AVENUE / 2, x1 + AVENUE / 2, z1 + AVENUE / 2, 12, 12, 3, 0.14);
-    dashed(x0 - AVENUE / 2, z0 - AVENUE / 2, x0 - AVENUE / 2, z1 + AVENUE / 2, 12, 12, 3, 0.14);
-    dashed(x1 + AVENUE / 2, z0 - AVENUE / 2, x1 + AVENUE / 2, z1 + AVENUE / 2, 12, 12, 3, 0.14);
-    // streets inside the district, after every second lot
-    for (let c = 1; c < D.cols - 1; c += 2) {
-      const sx = x0 + (c + 1) * LOT + Math.floor(c / 2) * STREET;
+    // paving joints across the sidewalk
+    for (let x = x0; x <= x1; x += 12) { line(x, 0, z0 - 6, x, 0, z0 - 13, 2.5, 0.07); line(x, 0, z1 + 6, x, 0, z1 + 13, 2.5, 0.07); }
+    for (let z = z0; z <= z1; z += 12) { line(x0 - 6, 0, z, x0 - 13, 0, z, 2.5, 0.07); line(x1 + 6, 0, z, x1 + 13, 0, z, 2.5, 0.07); }
+    // avenue: a double centre line (warm, like yellow paint) and dashed lane lines
+    const A = AVENUE / 2, la = 14 + (A - 14) / 2;
+    warm = 1;
+    for (const o of [-1.6, 1.6]) {
+      line(x0 - A, 0, z0 - A + o, x1 + A, 0, z0 - A + o, 3, 0.07); line(x0 - A, 0, z1 + A + o, x1 + A, 0, z1 + A + o, 3, 0.07);
+      line(x0 - A + o, 0, z0 - A, x0 - A + o, 0, z1 + A, 3, 0.07); line(x1 + A + o, 0, z0 - A, x1 + A + o, 0, z1 + A, 3, 0.07);
+    }
+    warm = 0;
+    dashed(x0 - A, z0 - la, x1 + A, z0 - la, 10, 14, 3, 0.12); dashed(x0 - A, z1 + la, x1 + A, z1 + la, 10, 14, 3, 0.12);
+    dashed(x0 - la, z0 - A, x0 - la, z1 + A, 10, 14, 3, 0.12); dashed(x1 + la, z0 - A, x1 + la, z1 + A, 10, 14, 3, 0.12);
+    // crossings over the avenue at every district corner
+    for (const [cx, cz, sx2, sz2] of [[x0, z0, -1, -1], [x1, z0, 1, -1], [x1, z1, 1, 1], [x0, z1, -1, 1]]) {
+      zebra(cx - sx2 * 4, cz + sz2 * 14, cx - sx2 * 4, cz + sz2 * A, 7);
+      zebra(cx + sx2 * 14, cz - sz2 * 4, cx + sx2 * A, cz - sz2 * 4, 7);
+    }
+    // streets inside the district, after every second lot, with crossings at both ends and at junctions
+    const vs = [], hs = [];
+    for (let c = 1; c < D.cols - 1; c += 2) vs.push(x0 + (c + 1) * LOT + Math.floor(c / 2) * STREET);
+    for (let r = 1; r < D.rows - 1; r += 2) hs.push(z0 + (r + 1) * LOT + Math.floor(r / 2) * STREET);
+    for (const sx of vs) {
       line(sx + 4, 0, z0, sx + 4, 0, z1, 3.2, 0.16); line(sx + STREET - 4, 0, z0, sx + STREET - 4, 0, z1, 3.2, 0.16);
       dashed(sx + STREET / 2, z0, sx + STREET / 2, z1, 8, 8, 3, 0.2);
+      zebra(sx + 4, z0 + 5, sx + STREET - 4, z0 + 5, 6); zebra(sx + 4, z1 - 5, sx + STREET - 4, z1 - 5, 6);
+      for (const sz of hs) { zebra(sx + 4, sz - 6, sx + STREET - 4, sz - 6, 6); zebra(sx + 4, sz + STREET + 6, sx + STREET - 4, sz + STREET + 6, 6); }
     }
-    for (let r = 1; r < D.rows - 1; r += 2) {
-      const sz = z0 + (r + 1) * LOT + Math.floor(r / 2) * STREET;
+    for (const sz of hs) {
       line(x0, 0, sz + 4, x1, 0, sz + 4, 3.2, 0.16); line(x0, 0, sz + STREET - 4, x1, 0, sz + STREET - 4, 3.2, 0.16);
       dashed(x0, sz + STREET / 2, x1, sz + STREET / 2, 8, 8, 3, 0.2);
+      zebra(x0 + 5, sz + 4, x0 + 5, sz + STREET - 4, 6); zebra(x1 - 5, sz + 4, x1 - 5, sz + STREET - 4, 6);
+      for (const sx of vs) { zebra(sx - 6, sz + 4, sx - 6, sz + STREET - 4, 6); zebra(sx + STREET + 6, sz + 4, sx + STREET + 6, sz + STREET - 4, 6); }
     }
-    for (let x = x0; x <= x1; x += 64) { lamp(x, z0 - 10); lamp(x, z1 + 10); }
-    for (let z = z0 + 64; z < z1; z += 64) { lamp(x0 - 10, z); lamp(x1 + 10, z); }
-    for (const p of D.parks) { // empty lots become small parks
-      rect(p.x - LOT / 2 + 5, p.z - LOT / 2 + 5, p.x + LOT / 2 - 5, p.z + LOT / 2 - 5, 0, 3, 0.14);
-      const k = 4 + Math.floor(rnd() * 4);
-      for (let i = 0; i < k; i++) tree(p.x + (rnd() - 0.5) * (LOT - 22), p.z + (rnd() - 0.5) * (LOT - 22), 0.85 + rnd() * 0.5);
-      line(p.x - LOT / 2 + 8, 0, p.z, p.x + LOT / 2 - 8, 0, p.z + (rnd() - 0.5) * 20, 3, 0.1); // footpath
+    // street lamps, with a small street tree between each pair
+    for (let x = x0; x <= x1; x += 64) { lamp(x, z0 - 10); lamp(x, z1 + 10); if (x + 32 < x1) { tree(x + 32, z0 - 10, 0.55); tree(x + 32, z1 + 10, 0.55); } }
+    for (let z = z0 + 64; z < z1; z += 64) { lamp(x0 - 10, z); lamp(x1 + 10, z); tree(x0 - 10, z - 32, 0.55); tree(x1 + 10, z - 32, 0.55); }
+    for (const p of D.parks) { // empty lots: parks, parking lots or small squares
+      const h2 = LOT / 2 - 5, kind = lotKind(p);
+      rect(p.x - h2, p.z - h2, p.x + h2, p.z + h2, 0, 3, 0.14);
+      if (kind === 3) { // parking lot
+        for (const side of [-1, 1]) for (let i = 0; i < 6; i++) {
+          const sx = p.x - h2 + 4 + i * 10.5, sz = p.z + side * h2;
+          line(sx, 0, sz, sx, 0, sz - side * 18, 2.5, 0.16);
+          if (rnd() < 0.6 && i < 5) parkedCar(sx + 5.2, sz - side * 9, false);
+        }
+        dashed(p.x - h2 + 4, p.z, p.x + h2 - 4, p.z, 6, 6, 2.5, 0.12);
+      } else if (kind === 4) { // a square with a fountain and benches
+        fountain(p.x, p.z, 11);
+        for (let i = 0; i < 4; i++) { const a = (i / 4) * TAU + 0.4; bench(p.x + Math.cos(a) * 22, p.z + Math.sin(a) * 22, a + Math.PI / 2); }
+        for (const [dx, dz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) tree(p.x + dx * (h2 - 6), p.z + dz * (h2 - 6), 0.8);
+      } else { // park
+        const k = 4 + Math.floor(rnd() * 4);
+        for (let i = 0; i < k; i++) tree(p.x + (rnd() - 0.5) * (LOT - 22), p.z + (rnd() - 0.5) * (LOT - 22), 0.85 + rnd() * 0.5);
+        const zz = p.z + (rnd() - 0.5) * 20;
+        line(p.x - h2 + 3, 0, p.z, p.x + h2 - 3, 0, zz, 3, 0.12); // footpath
+        bench(p.x, (p.z + zz) / 2 + 5, 0);
+        if (kind === 2) { ring(p.x + 10, 0, p.z - 14, 7, 2, 0.14); sprinkle(16, () => { const a = rnd() * TAU; add(p.x + 10 + Math.cos(a) * 6 * rnd(), 0, p.z - 14 + Math.sin(a) * 6 * rnd(), 0.08); }); } // a pond
+      }
     }
   }
-  // the central plaza around the Main Note
+  // property lines round every building lot
+  for (const B of L.buildings) if (!B.isMain && B.style !== 'house') rect(B.x - LOT / 2 + 4, B.z - LOT / 2 + 4, B.x + LOT / 2 - 4, B.z + LOT / 2 - 4, 0, 4, 0.06);
+  // the central plaza around the Main Note: rings, paths, trees, fountains and benches
   rect(-PLAZA, -PLAZA, PLAZA, PLAZA, 0, 3, 0.24);
   ring(0, 0, 0, PLAZA * 0.92, 2.6, 0.26);
   ring(0, 0, 0, PLAZA * 0.7, 3, 0.18);
   ring(0, 0, 0, 82, 2.2, 0.3);
   for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU + 0.13; line(Math.cos(a) * 86, 0, Math.sin(a) * 86, Math.cos(a) * PLAZA * 0.92, 0, Math.sin(a) * PLAZA * 0.92, 3, 0.13); }
   for (let i = 0; i < 20; i++) { const a = (i / 20) * TAU; tree(Math.cos(a) * PLAZA * 0.81, Math.sin(a) * PLAZA * 0.81, 1.15); }
+  for (let i = 0; i < 4; i++) { const a = (i / 4) * TAU + Math.PI / 4; fountain(Math.cos(a) * 128, Math.sin(a) * 128, 15); }
+  for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU + 0.13 + Math.PI / 12; bench(Math.cos(a) * 100, Math.sin(a) * 100, a + Math.PI / 2); }
   for (const [x, z] of [[-PLAZA, -PLAZA], [PLAZA, -PLAZA], [PLAZA, PLAZA], [-PLAZA, PLAZA]]) lamp(x * 0.97, z * 0.97);
+  for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU + 0.13 + Math.PI / 12; lamp(Math.cos(a) * PLAZA * 0.6, Math.sin(a) * PLAZA * 0.6); }
   // ground grid fading into the distance
   const G = L.radius + 1600, gs = 160;
   for (let k = -G; k <= G; k += gs) {
@@ -517,9 +712,10 @@ function buildCityCloud(L, s) {
   }
   // stars
   if (s.sky !== false) {
+    const sunset = s.background === 'sunset';
     const SR = Math.max(9000, L.radius * 3);
-    sprinkle(2600, () => {
-      const a = rnd() * TAU, el = 0.06 + Math.pow(rnd(), 0.8) * 1.45, c = Math.cos(el);
+    sprinkle(sunset ? 900 : 2600, () => {
+      const a = rnd() * TAU, el = (sunset ? 0.55 : 0.06) + Math.pow(rnd(), 0.8) * (sunset ? 0.96 : 1.45), c = Math.cos(el);
       const bb = rnd() < 0.06 ? 1.4 : 0.25 + rnd() * 0.5;
       add(Math.cos(a) * c * SR, -Math.sin(el) * SR, Math.sin(a) * c * SR, bb);
     });
@@ -664,6 +860,8 @@ class CityRenderer {
     this.lutW = this.makeLut(this.warmRGB, 0.5);
     this.sprites.clear();
     if (this.layout) this.rebuildCloud();
+    if (this.bgShown !== undefined && this.bgShown !== s.background) this.fit();
+    this.bgShown = s.background;
     this.updateLegend();
     this.dirty = true;
   }
@@ -807,7 +1005,7 @@ class CityRenderer {
   fit(instant) {
     if (!this.w || this.w <= 1) return;
     const H = this.layout ? this.layout.maxH : 300;
-    const t = { tx: 0, ty: -H * 0.18, tz: 0, dist: this.fitDist(), pitch: 0.5 };
+    const t = { tx: 0, ty: -H * 0.18, tz: 0, dist: this.fitDist(), pitch: this.s.background === 'sunset' ? 0.3 : 0.5 }; // lower in sunset mode, so the sky shows
     if (instant) { Object.assign(this.cam, t); this.camTarget = null; }
     else { t.yaw = this.cam.yaw; this.camTarget = t; }
     this.lastInteract = this.time;
@@ -1064,12 +1262,19 @@ class CityRenderer {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     const W = this.canvas.width, H = this.canvas.height;
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#000000');
-    bg.addColorStop(0.55, '#06070a');
-    bg.addColorStop(1, '#0d0e12');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
+    if (s.background === 'sunset') {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.drawSunset();
+      this.drawSilhouettes();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    } else {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#000000');
+      bg.addColorStop(0.55, '#06070a');
+      bg.addColorStop(1, '#0d0e12');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+    }
     ctx.globalCompositeOperation = 'lighter';
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.pcan, 0, 0, W, H);
@@ -1092,6 +1297,127 @@ class CityRenderer {
     this.drawOutlines();
     if (s.districtLabels) this.drawDistrictLabels();
     this.drawLabels();
+  }
+  /** Screen point of a direction far away (the sky), or null when it is behind the camera. */
+  skyPoint(dx, dy, dz) {
+    const x1 = dx * this.cy - dz * this.sy, z1 = dx * this.sy + dz * this.cy;
+    const y2 = dy * this.cp - z1 * this.sp, z2 = dy * this.sp + z1 * this.cp;
+    if (z2 < 0.05) return null;
+    return [this.w / 2 + (x1 * this.f) / z2, this.h / 2 + (y2 * this.f) / z2, z2];
+  }
+  /** Screen y of the sky at an elevation (radians above the horizon). */
+  skyY(el) { return this.h / 2 - this.f * Math.tan(Math.min(el + this.cam.pitch, 1.55)); }
+  /** A sunset: sky gradient, a low sun with its glow, and pink and gold clouds that stay put as the city turns. */
+  drawSunset() {
+    const ctx = this.ctx, w = this.w, h = this.h;
+    const hy = this.skyY(0);
+    const sky = ctx.createLinearGradient(0, this.skyY(0.9), 0, hy);
+    sky.addColorStop(0, '#0e0b26');
+    sky.addColorStop(0.35, '#2b1a4a');
+    sky.addColorStop(0.62, '#6b2c5e');
+    sky.addColorStop(0.8, '#c4506a');
+    sky.addColorStop(0.92, '#f08a55');
+    sky.addColorStop(1, '#ffc27a');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, Math.max(0, Math.min(h, hy + 1)));
+    if (hy < h) {
+      const gr = ctx.createLinearGradient(0, hy, 0, Math.max(hy + 1, h));
+      gr.addColorStop(0, '#5a2a3a');
+      gr.addColorStop(0.08, '#2a1424');
+      gr.addColorStop(0.4, '#120b16');
+      gr.addColorStop(1, '#07060a');
+      ctx.fillStyle = gr;
+      ctx.fillRect(0, Math.max(0, hy), w, h - Math.max(0, hy));
+    }
+    const SA = 2.65, SE = 0.03; // the sun's direction: fixed in the world, low over the horizon
+    const sd = [Math.cos(SA) * Math.cos(SE), -Math.sin(SE), Math.sin(SA) * Math.cos(SE)];
+    const sun = this.skyPoint(sd[0], sd[1], sd[2]);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, w, Math.max(0, hy)); ctx.clip(); // the sun lights the sky, not the ground
+    if (sun) {
+      const R = this.f * 0.9;
+      const g = ctx.createRadialGradient(sun[0], sun[1], 0, sun[0], sun[1], R);
+      g.addColorStop(0, 'rgba(255,210,150,0.75)');
+      g.addColorStop(0.08, 'rgba(255,160,90,0.4)');
+      g.addColorStop(0.35, 'rgba(240,100,80,0.14)');
+      g.addColorStop(1, 'rgba(200,60,90,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(sun[0] - R, sun[1] - R, R * 2, R * 2);
+    }
+    ctx.restore();
+    if (hy > -h * 0.1 && hy < h * 1.1) { // warm haze along the horizon
+      const a = hy - h * 0.05, b = hy + h * 0.09, hz = ctx.createLinearGradient(0, a, 0, b);
+      hz.addColorStop(0, 'rgba(255,150,110,0)'); hz.addColorStop(0.36, 'rgba(255,150,110,0.2)'); hz.addColorStop(1, 'rgba(255,150,110,0)');
+      ctx.fillStyle = hz;
+      ctx.fillRect(0, a, w, b - a);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    if (sun) {
+      const r = this.f * 0.035;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, w, hy); ctx.clip(); // the sun sits partly below the horizon
+      const d = ctx.createRadialGradient(sun[0], sun[1], 0, sun[0], sun[1], r);
+      d.addColorStop(0, '#fff4dc'); d.addColorStop(0.7, '#ffd890'); d.addColorStop(1, 'rgba(255,190,110,0.6)');
+      ctx.fillStyle = d;
+      ctx.beginPath(); ctx.arc(sun[0], sun[1], r, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+    if (!this.clouds) {
+      const rr = mulberry(77);
+      this.clouds = [];
+      for (let i = 0; i < 26; i++) {
+        const a = SA + (rr() - 0.5) * (i < 14 ? 1.6 : 5.5), el = 0.025 + Math.pow(rr(), 1.6) * 0.22;
+        this.clouds.push({ a, el, wid: 0.12 + rr() * 0.3, thick: 0.1 + rr() * 0.12, near: Math.max(0, 1 - Math.abs(a - SA) / 1.4) });
+      }
+    }
+    for (const c of this.clouds) {
+      const p = this.skyPoint(Math.cos(c.a) * Math.cos(c.el), -Math.sin(c.el), Math.sin(c.a) * Math.cos(c.el));
+      if (!p) continue;
+      const rx = (this.f * c.wid) / p[2], ry = rx * c.thick;
+      if (p[0] < -rx || p[0] > w + rx || p[1] < -ry * 3 || p[1] > hy) continue;
+      const k = c.near * (1 - c.el * 2.5); // lit by the sun: gold near it, pink and violet further away
+      const col = [lerp(150, 255, k), lerp(70, 170, k), lerp(120, 110, k)];
+      ctx.save();
+      ctx.translate(p[0], p[1]);
+      ctx.scale(1, c.thick);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      g.addColorStop(0, `rgba(${col.map(Math.round).join(',')},${0.75 - c.el})`);
+      g.addColorStop(0.6, `rgba(${col.map(Math.round).join(',')},${0.32 - c.el * 0.4})`);
+      g.addColorStop(1, `rgba(${col.map(Math.round).join(',')},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+  }
+  /** Solid dark shapes behind each building, so the buildings stand out against the bright sky. */
+  drawSilhouettes() {
+    const ctx = this.ctx, Bs = this.layout ? this.layout.buildings : [];
+    ctx.fillStyle = '#0b0812';
+    ctx.beginPath();
+    const pts = [];
+    for (const n of this.list) {
+      const g = this.growArr[n.idx], M = Bs[n.idx] && Bs[n.idx].masses;
+      if (g <= 0 || !M) continue;
+      for (const m of M) {
+        pts.length = 0;
+        const P = (x, y, z) => pts.push(this.project(x, y * g, z));
+        if (m[0] === 'box') { const [, x0, x1, z0, z1, yb, yt] = m; for (const y of [yb, yt]) { P(x0, y, z0); P(x1, y, z0); P(x1, y, z1); P(x0, y, z1); } }
+        else if (m[0] === 'cyl') { const [, x, z, r, yb, yt] = m; for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; P(x + Math.cos(a) * r, yb, z + Math.sin(a) * r); P(x + Math.cos(a) * r, yt, z + Math.sin(a) * r); } }
+        else if (m[0] === 'pyr') { const [, x0, x1, z0, z1, yb, ya] = m; P(x0, yb, z0); P(x1, yb, z0); P(x1, yb, z1); P(x0, yb, z1); P((x0 + x1) / 2, ya, (z0 + z1) / 2); }
+        else if (m[0] === 'gable') {
+          const [, x0, x1, z0, z1, ye, yr, alongX] = m, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+          P(x0, ye, z0); P(x1, ye, z0); P(x1, ye, z1); P(x0, ye, z1);
+          if (alongX) { P(x0, yr, mz); P(x1, yr, mz); } else { P(mx, yr, z0); P(mx, yr, z1); }
+        }
+        if (pts.some((q) => q[2] < 30)) continue;
+        const hull = convexHull(pts);
+        ctx.moveTo(hull[0][0], hull[0][1]);
+        for (let i = 1; i < hull.length; i++) ctx.lineTo(hull[i][0], hull[i][1]);
+        ctx.closePath();
+      }
+    }
+    ctx.fill('nonzero');
   }
   /** Splat every point into two luminance buffers (white and warm), then tone-map into pixels. */
   drawCloud() {
@@ -1473,7 +1799,8 @@ class CitySettingTab extends obsidian.PluginSettingTab {
     slider('Glow', '', 'glow', 0, 2, 0.05);
     dropdown('Building names', '', 'labels', { smart: 'Smart (tall and nearby buildings)', always: 'Always', hover: 'Only on hover' });
     toggle('District names', '', 'districtLabels');
-    toggle('Stars', 'A starry sky above the city.', 'sky');
+    dropdown('Sky', 'Sunset adds a glowing sky, a low sun and clouds, and draws the buildings as dark silhouettes against it.', 'background', { night: 'Night', sunset: 'Sunset' });
+    toggle('Stars', 'Stars in the sky.', 'sky');
 
     heading('Motion');
     toggle('Auto-rotate', 'Slowly circles the city when you are not touching it.', 'autoRotate', true);

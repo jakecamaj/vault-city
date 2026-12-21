@@ -1,9 +1,5 @@
-The first release of Vault City: your Obsidian vault as a rotating 3D hologram city.
+More detail everywhere, and a sunset.
 
-- **Every note is a building.** Taller for longer notes, wider for more links, in five styles: towers, setback skyscrapers, round towers with helipads, spires and small houses.
-- **Folders are districts** around a central plaza. Big folders split into their subfolders automatically. Empty lots become parks.
-- **The Main Note** is the tallest tower in the plaza, with a sweeping beacon.
-- **Lights on** in notes edited in the last 7 days, **cranes** next to notes created in the last 3 days.
-- **Links are roads** with traffic. Hover a building to light up its roads.
-- **Views:** fit the city, fly to the Main Note, map view from above, street view.
-- Never reads the text of your notes and sends nothing over the network.
+- **Sunset sky (new option).** Settings → Look → Sky → Sunset: a glowing sky, a low sun, pink and gold clouds that stay in place as the city turns, a warm haze on the horizon, and buildings drawn as dark silhouettes against it.
+- **More detailed buildings:** lit glass lobbies with doors and canopies, cornices and window frames, balconies, rooftop gardens, solar panels, lit crowns, antennas with guy wires, terraces on setback towers, helipad lights, unfinished floors next to cranes, and houses with porch lights, garden paths and picket fences.
+- **A more detailed ground:** zebra crossings at every junction, avenues with a double centre line and lanes, paved sidewalks, street trees between the lamps, property lines, and empty lots that become parks with ponds, parking lots with parked cars, or squares with fountains and benches. The central plaza has fountains, benches and more lamps.

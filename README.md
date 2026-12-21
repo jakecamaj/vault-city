@@ -11,8 +11,8 @@ Every note is a building. Folders are districts, links are roads with little car
 - **One building per note.**
   - **Height** grows with how long the note is (or, if you prefer, how many links it has).
   - **Footprint** grows with how many links it has.
-  - Buildings come in different styles: towers with rooftop units and water tanks, setback skyscrapers, round towers with helipads, spires, and small houses with pitched roofs and chimneys.
-  - Every window is drawn. Tall buildings have blinking red aviation lights.
+  - Buildings come in different styles: towers with rooftop units and water tanks, setback skyscrapers with terraces, round towers with helipads, spires, and small houses with pitched roofs, chimneys, porch lights and picket fences.
+  - Every window is drawn, with window frames, cornices and floor bands. Towers have a lit glass lobby with a door and a canopy. Some have balconies, rooftop gardens, solar panels or a lit crown. Tall buildings have antennas and blinking red aviation lights.
 - **Districts are folders.** Each folder gets its own block of streets, packed around the central plaza. A big folder is split into its subfolders automatically, so a vault with everything under `Projects/` still gets one district per project. Empty lots become small parks with trees.
 - **The Main Note is the tallest tower,** in the central plaza, with lit crowns at every setback, a spire and a beacon whose beam sweeps across the sky. It is chosen in this order:
   1. the note you pick in settings
@@ -22,9 +22,14 @@ Every note is a building. Folders are districts, links are roads with little car
 - **Lights on.** Windows light up (warm yellow) in notes you edited in the last 7 days. The more recently, the more windows.
 - **Construction cranes** stand next to notes created in the last 3 days.
 - **Roads and traffic.** Links are roads that follow the street grid. Cars with headlights and tail lights drive along them. Hover a building to light up its roads and fade everything else.
-- **Streets with detail:** curbs, lane markings, avenues between districts and street lamps.
+- **A detailed ground:** curbs and paved sidewalks, zebra crossings at every junction, avenues with a double centre line and lanes, street lamps and street trees, and property lines. Empty lots become parks (some with a pond), parking lots with parked cars, or small squares with a fountain and benches. The central plaza has fountains, benches and lamps.
+- **Night or sunset.** Pick a sunset sky in settings: a glowing sky, a low sun and pink and gold clouds that stay in place as the city turns, with the buildings drawn as dark silhouettes against it.
 - **Buildings rise out of the ground** when the city opens and whenever you create a note.
 - **Views:** fit the whole city, fly to the Main Note, a map view from straight above, and a street view at ground level.
+
+![Sunset](images/vault-city-sunset.png)
+
+![Street view at sunset](images/vault-city-sunset-street.png)
 
 ![Map view from above](images/vault-city-map.png)
 
@@ -58,7 +63,7 @@ Every note is a building. Folders are districts, links are roads with little car
 - **City:** the Main Note, and whether big folders split into their subfolders.
 - **Buildings:** height by note length or by links; how many days windows stay lit; how many days cranes stay up (0 turns them off).
 - **Roads and traffic:** roads always, smart (all roads up to 800, otherwise on hover) or only on hover; traffic on/off and how much.
-- **Look:** white or cyan hologram or your accent colour, the window light colour, detail, brightness, glow, building names, district names, stars.
+- **Look:** white or cyan hologram or your accent colour, the window light colour, detail, brightness, glow, building names, district names, night or sunset sky, stars.
 - **Motion:** auto-rotate and its speed, and whether to follow your system's *Reduce motion* setting. It does by default; while it's on, the city stays still.
 - **Notes:** folders to hide, and whether to always open notes in a new tab.
 
@@ -81,7 +86,7 @@ Every release file has a GitHub artifact attestation. To check that a downloaded
 gh attestation verify main.js -R jakecamaj/vault-city
 ```
 
-It draws everything itself on a canvas, without WebGL or other libraries. On a typical laptop a vault of 180 notes draws in about 6 ms per frame and 900 notes in about 12 ms. Big vaults automatically get fewer points per building. If it feels slow on your device, lower **Detail** in settings.
+It draws everything itself on a canvas, without WebGL or other libraries. On a typical laptop a vault of 180 notes draws in about 8 ms per frame and 800 notes in about 13 ms (about 18 ms with the sunset sky). Big vaults automatically get fewer points per building. If it feels slow on your device, lower **Detail** in settings.
 
 ## Tests
 
