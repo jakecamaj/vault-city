@@ -1,0 +1,10 @@
+{
+  "id": "vault-city",
+  "name": "Vault City",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "View your vault as a rotating 3D hologram city. Every note is a building, folders are districts, links are roads with traffic, and notes you edited lately light up.",
+  "author": "jakecamaj",
+  "authorUrl": "https://github.com/jakecamaj",
+  "isDesktopOnly": false
+}

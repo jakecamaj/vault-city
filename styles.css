@@ -1,0 +1,168 @@
+/* Vault City */
+.workspace-leaf-content[data-type="vault-city-view"] > .view-content.vault-city-view,
+.vault-city-view.view-content,
+.vault-city-host {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  background: #000;
+}
+.vault-city-host.is-light { background: var(--background-primary, #fff); }
+
+.vault-city-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+.vault-city-canvas.is-hovering { cursor: pointer; }
+.vault-city-canvas.is-panning { cursor: grabbing; }
+
+.vault-city-toolbar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  pointer-events: none;
+  z-index: 2;
+}
+.vault-city-toolbar > * { pointer-events: auto; }
+.vault-city-btn.clickable-icon,
+.vault-city-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(20, 20, 20, 0.6);
+  color: rgba(235, 235, 235, 0.85);
+  backdrop-filter: blur(6px);
+  box-shadow: none;
+  cursor: pointer;
+}
+.vault-city-btn:hover { background: rgba(80, 80, 80, 0.6); color: #fff; }
+.vault-city-btn.is-off { opacity: 0.45; }
+.vault-city-btn svg { width: 16px; height: 16px; }
+
+.vault-city-host input.vault-city-search.vault-city-search,
+.vault-city-host input.vault-city-search.vault-city-search:hover,
+.vault-city-host input.vault-city-search.vault-city-search:focus {
+  margin-left: auto;
+  width: 190px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(20, 20, 20, 0.6);
+  color: #eeeeee;
+  padding: 0 10px;
+  backdrop-filter: blur(6px);
+}
+.vault-city-search::placeholder { color: rgba(200, 200, 200, 0.5); }
+
+.vault-city-legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  max-width: min(320px, 60%);
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 12, 12, 0.6);
+  color: rgba(235, 235, 235, 0.88);
+  font-size: 12px;
+  line-height: 1.5;
+  backdrop-filter: blur(6px);
+  z-index: 2;
+  pointer-events: none;
+}
+.vault-city-legend-title { font-weight: 700; margin-bottom: 4px; color: #ffffff; }
+.vault-city-legend-row { display: flex; align-items: center; gap: 8px; }
+.vault-city-swatch { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.vault-city-legend-stats { margin-top: 6px; color: rgba(200, 200, 200, 0.6); font-size: 11px; }
+
+.vault-city-tooltip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 170px;
+  max-width: 300px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(12, 12, 12, 0.92);
+  color: #eeeeee;
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  z-index: 3;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+}
+.vault-city-tooltip.is-shown { opacity: 1; }
+.vault-city-tt-title { font-weight: 700; font-size: 13px; margin-bottom: 3px; color: #fff; word-break: break-word; }
+.vault-city-tt-line { color: rgba(220, 220, 220, 0.8); }
+.vault-city-tt-hint { margin-top: 5px; color: rgba(200, 200, 200, 0.45); font-size: 11px; }
+
+.vault-city-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translate(-50%, 8px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(12, 12, 12, 0.85);
+  color: #eeeeee;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 160ms ease, transform 160ms ease;
+  pointer-events: none;
+  z-index: 3;
+}
+.vault-city-toast.is-shown { opacity: 1; transform: translate(-50%, 0); }
+
+.vault-city-empty {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: rgba(220, 228, 255, 0.7);
+  font-size: 14px;
+  pointer-events: none;
+}
+
+/* light themes ("Match my Obsidian theme" in a light theme) */
+.vault-city-host.is-light .vault-city-btn,
+.vault-city-host.is-light input.vault-city-search.vault-city-search,
+.vault-city-host.is-light input.vault-city-search.vault-city-search:hover,
+.vault-city-host.is-light input.vault-city-search.vault-city-search:focus,
+.vault-city-host.is-light .vault-city-legend,
+.vault-city-host.is-light .vault-city-tooltip,
+.vault-city-host.is-light .vault-city-toast {
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--text-normal, #222);
+  border-color: var(--background-modifier-border, #ddd);
+}
+.vault-city-host.is-light .vault-city-tt-title { color: var(--text-normal, #222); }
+.vault-city-host.is-light .vault-city-tt-line,
+.vault-city-host.is-light .vault-city-legend-stats,
+.vault-city-host.is-light .vault-city-tt-hint { color: var(--text-muted, #666); }
+.vault-city-host.is-light .vault-city-legend-title { color: var(--text-accent, #7b6cd9); }
+.vault-city-host.is-light .vault-city-search::placeholder { color: var(--text-faint, #999); }
+
+@media (prefers-reduced-motion: reduce) {
+  .vault-city-tooltip, .vault-city-toast { transition: none; }
+}
+
+/* button state, empty message, settings input */
+.vault-city-btn.is-on { background: rgba(255, 255, 255, 0.16); color: #ffffff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.vault-city-empty.is-hidden { display: none; }
+.vault-city-note-input { width: 260px; }
